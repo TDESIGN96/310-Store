@@ -30,7 +30,8 @@ interface AllocationDetail {
   variation_label: string
   warehouse_label: string
   description: string
-  unit_price: number
+  /** Company price charged to distributors; null when not set on the variation. */
+  distributor_price: number | null
 }
 
 const route = useRoute()
@@ -80,7 +81,7 @@ const formatMoney = (value: number): string => formatDisplayNumber(value, { loca
 
 const rowTotal = computed(() => {
   if (!detail.value) return 0
-  return quantity.value * detail.value.unit_price
+  return quantity.value * (detail.value.distributor_price ?? 0)
 })
 
 const extractAllocationRaw = (payload: unknown): Record<string, unknown> | null => {
@@ -126,7 +127,12 @@ const loadAllocation = async () => {
       variation_label: labelOf(variationObj ?? raw.variation, 'label', 'name', 'sku'),
       warehouse_label: labelOf(warehouseObj ?? raw.warehouse, 'name', 'name_en', 'name_ar'),
       description: typeof raw.description === 'string' ? raw.description : '',
-      unit_price: toNumber(raw.unit_price ?? variationObj?.price ?? raw.price ?? raw.standard_price, 0),
+      distributor_price: (() => {
+        const value = variationObj?.distributor_price ?? raw.distributor_price
+        if (value == null || value === '') return null
+        const n = Number(value)
+        return Number.isFinite(n) ? n : null
+      })(),
     }
 
     // `warehouse_id` and `warehouse` are nullable in the allocations API response.
@@ -274,7 +280,7 @@ onMounted(loadAllocation)
               <TableRow class="bg-muted/40 hover:bg-muted/40">
                 <TableHead class="min-w-[240px] text-start">{{ t('distributors_show.stock_allocation_col_product_name') }}</TableHead>
                 <TableHead class="w-[150px] min-w-[150px] text-start">{{ t('distributors_show.allocation_quantity') }}</TableHead>
-                <TableHead class="w-[170px] min-w-[170px] text-start">{{ t('distributors_show.allocation_unit_price') }}</TableHead>
+                <TableHead class="w-[170px] min-w-[170px] text-start">{{ t('distributors_show.allocation_distributor_price') }}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -322,13 +328,14 @@ onMounted(loadAllocation)
                   </div>
                 </TableCell>
 
-                <!-- Unit Price (read-only) -->
+                <!-- Distributor Price (read-only) -->
                 <TableCell class="flex justify-between items-center py-1.5 md:table-cell md:align-top md:py-3 md:text-start md:tabular-nums">
                   <span class="text-xs font-medium text-muted-foreground md:hidden">
-                    {{ t('distributors_show.allocation_unit_price') }}
+                    {{ t('distributors_show.allocation_distributor_price') }}
                   </span>
                   <div class="font-medium md:ms-auto md:flex md:h-9 md:max-w-32 md:items-center md:justify-start tabular-nums">
-                    {{ detail.unit_price > 0 ? formatMoney(detail.unit_price) : '—' }}
+                    <template v-if="detail.distributor_price != null">{{ formatMoney(detail.distributor_price) }}</template>
+                    <span v-else class="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-xs font-medium text-muted-foreground">{{ t('distributors_show.distributor_price_not_set') }}</span>
                   </div>
                 </TableCell>
 

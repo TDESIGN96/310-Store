@@ -38,7 +38,7 @@ interface LookupVariation {
   label: string
   barcode: string
   unit: string
-  defaultStandardPrice: number | null
+  distributorPrice: number | null
   warehouses: LookupWarehouse[]
 }
 
@@ -60,7 +60,8 @@ interface AllocationRowDraft {
   quantity: number
   unit: string
   available_stock: number
-  standard_price: number
+  /** Read-only company price for distributors; null when not set on the variation. */
+  distributor_price: number | null
   threshold_active: boolean
   threshold_min: number | null
   threshold_max: number | null
@@ -121,7 +122,7 @@ const createEmptyRow = (): AllocationRowDraft => ({
   quantity: 0,
   unit: '',
   available_stock: 0,
-  standard_price: 0,
+  distributor_price: null,
   threshold_active: false,
   threshold_min: null,
   threshold_max: null,
@@ -230,9 +231,9 @@ const normalizeVariation = (raw: unknown): LookupVariation | null => {
   const label = getString(raw.label || raw.name || raw.sku || raw.variation || id)
   const barcode = getString(raw.barcode || raw.code)
   const unit = getString(raw.unit || raw.unit_name || raw.measurement_unit)
-  const defaultStandardPrice = Number.isFinite(Number(raw.standard_price ?? raw.price ?? raw.default_price))
-    ? Number(raw.standard_price ?? raw.price ?? raw.default_price)
-    : null
+  const distributorPrice = raw.distributor_price == null || raw.distributor_price === ''
+    ? null
+    : (Number.isFinite(Number(raw.distributor_price)) ? Number(raw.distributor_price) : null)
   const rawWarehouses = Array.isArray(raw.inventory)
     ? raw.inventory.map((item) => {
       const inventoryItem = isRecord(item) ? item : {}
@@ -261,7 +262,7 @@ const normalizeVariation = (raw: unknown): LookupVariation | null => {
     label,
     barcode,
     unit,
-    defaultStandardPrice,
+    distributorPrice,
     warehouses,
   }
 }
@@ -270,8 +271,9 @@ const normalizeProduct = (raw: unknown): LookupProduct | null => {
   if (!isRecord(raw)) return null
   const id = String(raw.id ?? raw.product_id ?? '').trim()
   if (!id) return null
-  const name_en = getString(raw.name_en || raw.name || raw.product || raw.product_name || id)
-  const name_ar = getString(raw.name_ar || raw.name || raw.product || raw.product_name || id)
+  // English name is optional: leave it empty (not the id) so displays fall back to the Arabic name.
+  const name_en = getString(raw.name_en || raw.name || raw.product || raw.product_name)
+  const name_ar = getString(raw.name_ar || raw.name || raw.product || raw.product_name) || (name_en ? '' : id)
   const rawVariations = Array.isArray(raw.variations)
     ? raw.variations
     : isRecord(raw.variation)
@@ -368,7 +370,7 @@ const extractLookupProducts = (payload: unknown): LookupProduct[] => {
         id: variationId,
         label: item.variation,
         unit: item.unit,
-        standard_price: item.standard_price,
+        distributor_price: item.distributor_price ?? (isRecord(item.variation) ? item.variation.distributor_price : null),
         warehouses: warehouse ? [warehouse] : [],
       })
       if (!variation) return null
@@ -428,7 +430,7 @@ const applyProductToRow = (row: AllocationRowDraft, product: LookupProduct, vari
   row.threshold_min = null
   row.threshold_max = null
   row.can_override_threshold = false
-  row.standard_price = 0
+  row.distributor_price = null
 
   if (variationId && product.variations.some(v => v.id === variationId)) {
     row.variation_id = variationId
@@ -464,7 +466,7 @@ const onVariationChange = (row: AllocationRowDraft) => {
   row.threshold_max = null
   row.can_override_threshold = thresholdOverridePermission.value
   row.unit = variation?.unit || ''
-  row.standard_price = variation?.defaultStandardPrice ?? 0
+  row.distributor_price = variation?.distributorPrice ?? null
 }
 
 const fetchThresholdMetadata = async (row: AllocationRowDraft) => {
@@ -836,7 +838,7 @@ onMounted(async () => {
               <TableRow class="bg-muted/40 hover:bg-muted/40">
                 <TableHead class="min-w-[320px] text-start">{{ $t('distributors_show.stock_allocation_col_product_name') }}</TableHead>
                 <TableHead class="text-start">{{ $t('distributors_show.allocation_quantity') }}</TableHead>
-                <TableHead class="text-start">{{ $t('distributors_show.allocation_unit_price') }}</TableHead>
+                <TableHead class="text-start">{{ $t('distributors_show.allocation_distributor_price') }}</TableHead>
                 <TableHead class="text-start">{{ $t('distributors_show.stock_allocation_col_actions') }}</TableHead>
               </TableRow>
             </TableHeader>
@@ -969,13 +971,20 @@ onMounted(async () => {
                   </div>
                 </TableCell>
 
-                <!-- Unit Price -->
+                <!-- Distributor Price -->
                 <TableCell class="block py-1.5 md:table-cell md:align-top md:overflow-hidden md:whitespace-normal md:py-3">
                   <span class="block text-xs font-medium text-muted-foreground mb-1 md:hidden">
-                    {{ $t('distributors_show.allocation_unit_price') }}
+                    {{ $t('distributors_show.allocation_distributor_price') }}
                   </span>
                   <div class="flex h-9 items-center tabular-nums font-medium">
-                    {{ row.standard_price > 0 ? formatMoney(row.standard_price) : '—' }}
+                    <template v-if="!row.variation_id">—</template>
+                    <template v-else-if="row.distributor_price != null">{{ formatMoney(row.distributor_price) }}</template>
+                    <span
+                      v-else
+                      class="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-xs font-medium text-muted-foreground"
+                    >
+                      {{ $t('distributors_show.distributor_price_not_set') }}
+                    </span>
                   </div>
                 </TableCell>
 

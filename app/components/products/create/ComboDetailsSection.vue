@@ -200,9 +200,6 @@ function validate() {
   if (!productNameAr.value.trim())
     fieldErrors.value.name_ar = t('products_form.validation_name_ar_required')
 
-  if (!productNameEn.value.trim())
-    fieldErrors.value.name_en = t('products_form.validation_name_en_required')
-
   const normalizedSku = sku.value.trim()
   if (!normalizedSku)
     fieldErrors.value.sku = t('products_form.validation_sku_required')
@@ -307,7 +304,7 @@ onMounted(() => {
 
     <div class="grid gap-5 sm:grid-cols-2">
       <div class="space-y-2">
-        <label class="text-sm font-medium leading-none" for="combo-name-ar">{{ t('products_form.name_ar') }}</label>
+        <label class="text-sm font-medium leading-none" for="combo-name-ar">{{ t('products_form.name_ar') }} <span class="text-red-500">*</span></label>
         <Input
           id="combo-name-ar"
           v-model="productNameAr"

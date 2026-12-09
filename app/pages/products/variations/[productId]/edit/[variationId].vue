@@ -68,6 +68,7 @@ interface VariationForm {
   barcode: string
   price: number
   buying_price: number
+  distributor_price: number | null
   is_active: boolean
   selectedValues: Record<number, number>
   tiered_prices: Array<{ quantity_from: number; quantity_to: number; price: number }>
@@ -79,6 +80,7 @@ const form = ref<VariationForm>({
   barcode: '',
   price: 0,
   buying_price: 0,
+  distributor_price: null,
   is_active: true,
   selectedValues: {},
   tiered_prices: [],
@@ -90,6 +92,7 @@ const newVariations = ref<VariationForm[]>([])
 const bulkSelectedValues = ref<Record<number, number[]>>({})
 const bulkPrice = ref(0)
 const bulkBuyingPrice = ref(0)
+const bulkDistributorPrice = ref<number | null>(null)
 const bulkTieredPrices = ref<Array<{ quantity_from: number; quantity_to: number; price: number }>>([])
 
 function cartesian(arrays: number[][]): number[][] {
@@ -145,6 +148,7 @@ const generateBulkVariations = () => {
       barcode: '',
       price: bulkPrice.value,
       buying_price: bulkBuyingPrice.value,
+      distributor_price: bulkDistributorPrice.value,
       is_active: true,
       selectedValues,
       tiered_prices: bulkTieredPrices.value.map(tp => ({ ...tp })),
@@ -223,6 +227,7 @@ const createVariationPayload = (row: VariationForm) => {
     barcode: row.barcode,
     price: row.price,
     buying_price: row.buying_price,
+    distributor_price: row.distributor_price ?? null,
     stock_quantity: inventory.reduce((sum, invRow) => sum + Number(invRow.quantity ?? 0), 0),
     is_active: row.is_active,
     tiered_prices: tieredPrices.length ? tieredPrices : [],
@@ -233,6 +238,13 @@ const createVariationPayload = (row: VariationForm) => {
   return payload
 }
 // ── End bulk generator ──────────────────────────────────────────────────────
+
+/** Optional price input/API value: empty → null, otherwise a finite number. */
+const toNullablePrice = (value: unknown): number | null => {
+  if (value === '' || value == null) return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
 
 const selectedAttributeIds = computed(() => productsStore.draft.attribute_ids)
 const isWarehouseActive = (warehouse: WarehouseItem) => {
@@ -267,6 +279,10 @@ const validateForm = () => {
   }
   if (!(Number(form.value.buying_price) > 0)) {
     fieldErrors.value.buying_price = t('price_assignment.validation_standard_required')
+    valid = false
+  }
+  if (form.value.distributor_price != null && form.value.distributor_price < 0) {
+    fieldErrors.value.distributor_price = t('products_variations.validation_distributor_price_min')
     valid = false
   }
 
@@ -437,6 +453,7 @@ const saveVariation = async () => {
       barcode: form.value.barcode,
       price: form.value.price,
       buying_price: form.value.buying_price,
+      distributor_price: form.value.distributor_price ?? null,
       stock_quantity: inventory.reduce((sum, row) => sum + Number(row.quantity ?? 0), 0),
       is_active: form.value.is_active,
       attribute_value_ids,
@@ -480,6 +497,7 @@ onMounted(async () => {
     form.value.barcode = String(variation?.barcode ?? '')
     form.value.price = Number(variation?.price ?? 0)
     form.value.buying_price = Number(variation?.buying_price ?? 0)
+    form.value.distributor_price = toNullablePrice(variation?.distributor_price)
     form.value.is_active = variation?.is_active !== false && variation?.is_active !== 0 && variation?.is_active !== '0'
     const inventoryRows: Array<Omit<InventoryRowForm, '_key'>> = (Array.isArray(variation?.inventory) ? variation.inventory : []).map((inventoryRow: any) => ({
       warehouse_id: Number(inventoryRow?.warehouse_id ?? inventoryRow?.warehouse?.id ?? 0) || null,
@@ -580,7 +598,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         <div>
           <label class="text-xs font-medium">{{ t('products_variations.variation_sku') }}</label>
           <Input v-model="form.sku" @input="clearFieldError('sku')" />
@@ -595,6 +613,18 @@ onMounted(async () => {
           <label class="text-xs font-medium">{{ t('products_variations.buying_price') }}</label>
           <Input v-model.number="form.buying_price" type="number" min="0" @input="clearFieldError('buying_price')" />
           <p v-if="fieldErrors.buying_price" class="text-xs text-red-600">{{ fieldErrors.buying_price }}</p>
+        </div>
+        <div>
+          <label class="text-xs font-medium">{{ t('products_variations.distributor_price') }}</label>
+          <Input
+            :model-value="form.distributor_price ?? ''"
+            type="number"
+            min="0"
+            step="0.01"
+            :placeholder="t('products_variations.distributor_price_placeholder')"
+            @update:model-value="v => { form.distributor_price = toNullablePrice(v); clearFieldError('distributor_price') }"
+          />
+          <p v-if="fieldErrors.distributor_price" class="text-xs text-red-600">{{ fieldErrors.distributor_price }}</p>
         </div>
       </div>
 
@@ -718,7 +748,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="grid gap-3 sm:grid-cols-2">
+      <div class="grid gap-3 sm:grid-cols-3">
         <div>
           <label class="text-xs font-medium">{{ t('products_variations.bulk_price') }}</label>
           <Input v-model.number="bulkPrice" type="number" min="0" />
@@ -726,6 +756,17 @@ onMounted(async () => {
         <div>
           <label class="text-xs font-medium">{{ t('products_variations.bulk_buying_price') }}</label>
           <Input v-model.number="bulkBuyingPrice" type="number" min="0" />
+        </div>
+        <div>
+          <label class="text-xs font-medium">{{ t('products_variations.bulk_distributor_price') }}</label>
+          <Input
+            :model-value="bulkDistributorPrice ?? ''"
+            type="number"
+            min="0"
+            step="0.01"
+            :placeholder="t('products_variations.distributor_price_placeholder')"
+            @update:model-value="v => bulkDistributorPrice = toNullablePrice(v)"
+          />
         </div>
       </div>
 

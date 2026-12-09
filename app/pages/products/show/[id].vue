@@ -25,6 +25,8 @@ const id = computed(() => route.params.id)
 const { canEdit: canEditProd, canAccess } = usePermissions()
 const canEditProduct = computed(() => canEditProd('products'))
 const canListVariations = computed(() => canAccess('product_variations'))
+const authStore = useAuthStore()
+const showDistributorPrice = computed(() => !authStore.user?.is_distributor)
 
 const isTruthy = (value: unknown) =>
   value === true || value === 1 || value === '1' || value === 'true'
@@ -68,6 +70,8 @@ interface ProductVariation {
   barcode?: string
   price?: string | number
   buying_price?: string | number
+  /** Omitted by the API for distributor users. */
+  distributor_price?: string | number | null
   stock_quantity?: string | number
   is_active?: boolean | number | string
   resolved_price?: string | number
@@ -442,6 +446,9 @@ onMounted(() => {
                     <TableHead class="text-end font-medium whitespace-nowrap">
                       {{ t('products_variations.buying_price') }}
                     </TableHead>
+                    <TableHead v-if="showDistributorPrice" class="text-end font-medium whitespace-nowrap">
+                      {{ t('products_variations.distributor_price') }}
+                    </TableHead>
                     <TableHead class="text-end font-medium whitespace-nowrap">
                       {{ t('products_variations.variation_price') }}
                     </TableHead>
@@ -455,7 +462,7 @@ onMounted(() => {
                 </TableHeader>
                 <TableBody>
                   <TableRow v-if="!product.variations?.length" class="md:table-row">
-                    <TableCell :colspan="7" class="py-12 text-center text-sm text-muted-foreground">
+                    <TableCell :colspan="showDistributorPrice ? 8 : 7" class="py-12 text-center text-sm text-muted-foreground">
                       {{ t('products_variations.no_variations') }}
                     </TableCell>
                   </TableRow>
@@ -479,6 +486,11 @@ onMounted(() => {
                     <TableCell class="flex justify-between items-start gap-2 py-1.5 align-middle tabular-nums text-sm md:table-cell md:py-4 md:text-end">
                       <span class="text-xs font-medium text-muted-foreground md:hidden">{{ t('products_variations.buying_price') }}</span>
                       <span>{{ money(variation.buying_price) }}</span>
+                    </TableCell>
+                    <TableCell v-if="showDistributorPrice" class="flex justify-between items-start gap-2 py-1.5 align-middle tabular-nums text-sm md:table-cell md:py-4 md:text-end">
+                      <span class="text-xs font-medium text-muted-foreground md:hidden">{{ t('products_variations.distributor_price') }}</span>
+                      <span v-if="variation.distributor_price != null && variation.distributor_price !== ''">{{ money(variation.distributor_price) }}</span>
+                      <span v-else class="text-muted-foreground">{{ t('products_variations.distributor_price_not_set') }}</span>
                     </TableCell>
                     <TableCell class="flex justify-between items-start gap-2 py-1.5 align-middle tabular-nums text-sm md:table-cell md:py-4 md:text-end">
                       <span class="text-xs font-medium text-muted-foreground md:hidden">{{ t('products_variations.variation_price') }}</span>

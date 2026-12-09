@@ -1,10 +1,9 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   ArrowRight,
   Loader2,
   Plus,
-  Search,
   Trash2,
   Barcode,
   FileText,
@@ -48,6 +47,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import RichTextEditor from '@/components/quotations/RichTextEditor.vue'
 import DeliveryFields from '@/components/invoices/DeliveryFields.vue'
+import InvoiceProductPicker from '@/components/invoices/InvoiceProductPicker.vue'
 import { useInvoicesStore } from '@/stores/invoices'
 import type { InvoiceDeliveryBy } from '@/stores/invoices'
 import type { QuotationProductOption } from '@/composables/useQuotationProducts'
@@ -64,7 +64,7 @@ const { t, locale } = useI18n()
 const { canCreate } = usePermissions()
 const canCreateInvoice = computed(() => canCreate('invoices'))
 const invoicesStore = useInvoicesStore()
-const { searchProducts, lookupBarcode, loadingProducts } = useQuotationProducts()
+const { lookupBarcode, resolvingBarcode } = useQuotationProducts()
 const { loadActiveWarehouses, loadingWarehouses } = useInvoiceWarehouses()
 const { $api } = useApi()
 const { getErrorMessage, getFieldErrors, isValidationError } = useApiError()
@@ -79,14 +79,11 @@ const {
 
 const formErrors = ref<Record<string, string>>({})
 const errorMessage = ref('')
-const productSearch = ref('')
 const barcodeInput = ref('')
-const searchResults = ref<QuotationProductOption[]>([])
 const warehouseOptions = ref<InvoiceWarehouseOption[]>([])
 const districtOptions = ref<Array<{ id: number, district: string, delivery_fee: string, other_fees: string | null }>>([])
 const loadingDistricts = ref(false)
 const clearDialogOpen = ref(false)
-let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const draft = computed(() => invoicesStore.draft)
 const summary = computed(() => invoicesStore.summary)
@@ -136,42 +133,45 @@ const handleBarcodeSubmit = async () => {
   barcodeInput.value = ''
 }
 
-const selectProductResult = async (productId: number) => {
-  const picked = searchResults.value.find(row => row.id === productId)
-  if (!picked) return
-  addProductToRows(picked, null)
-  searchResults.value = []
-  productSearch.value = ''
-}
-
-const showAllProducts = async () => {
-  if (!draft.value.warehouse_id) return
-  searchResults.value = await searchProducts('', productSearchOptions.value)
-}
-
-const clearProductSearch = () => {
-  productSearch.value = ''
-  barcodeInput.value = ''
-  searchResults.value = []
+const onPickerSelect = (product: QuotationProductOption) => {
+  addProductToRows(product, null)
 }
 
 const onWarehouseChange = (value: unknown) => {
   draft.value.warehouse_id = Number(value) || null
-  clearProductSearch()
+  barcodeInput.value = ''
 }
 
-watch(productSearch, (value) => {
-  if (searchTimer) clearTimeout(searchTimer)
-  const text = value.trim()
-  if (!text) {
-    searchResults.value = []
-    return
+const onRowVariationChange = (index: number, value: unknown) => {
+  invoicesStore.setRowVariation(index, Number(value))
+  delete formErrors.value[`row_${index}_variation`]
+  delete formErrors.value[`row_${index}_product`]
+}
+
+/** Backend `items.N` indexes skip empty rows; map them back to the visible row index. */
+const payloadRowIndexes = () => draft.value.items.flatMap((item, idx) => (item.product_id ? [idx] : []))
+
+/** Warehouse of the user's last invoice (C1). Optional convenience, so failures stay silent. */
+const fetchDefaultWarehouseId = async (): Promise<number | null> => {
+  try {
+    const res = await $api<{ data?: { warehouse_id?: number | string | null } }>('/v1/invoices/defaults', {
+      // Replace the global error hook: no toast/logout for this background call.
+      onResponseError: () => {},
+    })
+    const id = Number(res?.data?.warehouse_id)
+    return Number.isFinite(id) && id > 0 ? id : null
   }
-  if (!draft.value.warehouse_id) return
-  searchTimer = setTimeout(async () => {
-    searchResults.value = await searchProducts(text, productSearchOptions.value)
-  }, 350)
-})
+  catch {
+    return null
+  }
+}
+
+const applyDefaultWarehouse = async () => {
+  const id = await fetchDefaultWarehouseId()
+  if (!id || draft.value.warehouse_id) return
+  if (!warehouseOptions.value.some(warehouse => Number(warehouse.id) === id)) return
+  draft.value.warehouse_id = id
+}
 
 const validate = (): boolean => {
   const errors = validateInvoiceDraft(draft.value, selectedRowsCount.value, t)
@@ -250,14 +250,19 @@ const saveInvoice = async (mode: SaveMode) => {
     toast.success(t('invoices_page.system_success_title'), {
       description: `${t('invoices_page.system_save_success_body')} ${t('invoices_page.system_save_and_add_hint')}`,
     })
+    const usedWarehouseId = draft.value.warehouse_id
     invoicesStore.resetDraft()
+    draft.value.warehouse_id = usedWarehouseId
     removeAttachmentFile()
     formErrors.value = {}
     errorMessage.value = ''
   }
   catch (error: unknown) {
     if (isValidationError(error)) {
-      formErrors.value = { ...formErrors.value, ...normalizeBackendFieldErrors(getFieldErrors(error)) }
+      formErrors.value = {
+        ...formErrors.value,
+        ...normalizeBackendFieldErrors(getFieldErrors(error), payloadRowIndexes()),
+      }
     }
     const msg = getErrorMessage(error)
     errorMessage.value = msg
@@ -273,9 +278,12 @@ onMounted(() => {
   if (source !== 'quotation') {
     invoicesStore.resetDraft()
   }
-  loadActiveWarehouses().then((rows) => {
-    warehouseOptions.value = rows
-  })
+  loadActiveWarehouses()
+    .then((rows) => {
+      warehouseOptions.value = rows
+      return applyDefaultWarehouse()
+    })
+    .catch(() => {})
   loadDistrictOptions()
 })
 </script>
@@ -319,6 +327,17 @@ onMounted(() => {
             <div class="space-y-2">
               <label class="text-sm font-medium">{{ t('invoices_page.reference_number') }}</label>
               <Input :model-value="draft.reference_number || t('invoices_page.reference_generated_after_save')" disabled />
+            </div>
+            <div class="grid grid-cols-2 gap-3 md:self-end">
+              <div class="space-y-1">
+                <label class="text-xs font-medium text-muted-foreground">{{ t('invoices_page.invoice_date') }}</label>
+                <Input v-model="draft.invoice_date" type="date" class="h-8 text-sm" :aria-invalid="Boolean(formErrors.invoice_date)" />
+                <p v-if="formErrors.invoice_date" class="text-xs text-red-600">{{ formErrors.invoice_date }}</p>
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs font-medium text-muted-foreground">{{ t('invoices_page.supply_date') }}</label>
+                <Input v-model="draft.supply_date" type="date" class="h-8 text-sm" />
+              </div>
             </div>
             <div class="space-y-2">
               <label class="text-sm font-medium">{{ t('invoices_page.warehouse') }}</label>
@@ -377,15 +396,6 @@ onMounted(() => {
               <Input v-model="draft.address" :aria-invalid="Boolean(formErrors.address)" />
               <p v-if="formErrors.address" class="text-xs text-red-600">{{ formErrors.address }}</p>
             </div>
-            <div class="space-y-2">
-              <label class="text-sm font-medium">{{ t('invoices_page.invoice_date') }}</label>
-              <Input v-model="draft.invoice_date" type="date" :aria-invalid="Boolean(formErrors.invoice_date)" />
-              <p v-if="formErrors.invoice_date" class="text-xs text-red-600">{{ formErrors.invoice_date }}</p>
-            </div>
-            <div class="space-y-2">
-              <label class="text-sm font-medium">{{ t('invoices_page.supply_date') }}</label>
-              <Input v-model="draft.supply_date" type="date" />
-            </div>
             <DeliveryFields
               :delivery-by="draft.delivery_by"
               :delivery-agent-name="draft.delivery_agent_name"
@@ -424,42 +434,28 @@ onMounted(() => {
         <CardContent class="space-y-4 px-4 py-5 sm:px-6 sm:py-6">
           <div class="grid gap-3 md:grid-cols-2">
             <div class="space-y-2">
-              <label class="text-sm font-medium">{{ t('invoices_page.products') }}</label>
-              <div class="relative">
-                <Search class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input v-model="productSearch" class="ps-9" :placeholder="t('invoices_page.product_search_placeholder')" :disabled="!draft.warehouse_id" />
-              </div>
-              <div v-if="loadingProducts" class="text-xs text-muted-foreground">{{ t('common.loading') }}</div>
-              <div v-if="searchResults.length" class="max-h-48 overflow-y-auto rounded-md border bg-background">
-                <button
-                  v-for="product in searchResults"
-                  :key="product.id"
-                  type="button"
-                  class="flex w-full items-center justify-between px-3 py-2 text-start text-sm hover:bg-muted/40"
-                  @click="selectProductResult(product.id)"
-                >
-                  <span>{{ productDisplayName(product) }}</span>
-                  <span class="text-xs text-muted-foreground">#{{ product.id }}</span>
-                </button>
-              </div>
-            </div>
-            <div class="space-y-2">
               <label class="text-sm font-medium">{{ t('products_variations.variation_barcode') }}</label>
               <div class="relative">
                 <Barcode class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   v-model="barcodeInput"
-                  class="ps-9"
+                  class="ps-9 pe-9"
                   :placeholder="t('invoices_page.barcode_placeholder')"
                   :disabled="!draft.warehouse_id"
                   @keydown.enter.prevent="handleBarcodeSubmit"
                 />
+                <Loader2 v-if="resolvingBarcode" class="absolute end-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
               </div>
-              <Button type="button" variant="outline" class="w-full gap-2 md:w-auto" :disabled="loadingProducts || !draft.warehouse_id" @click="showAllProducts">
-                <Loader2 v-if="loadingProducts" class="size-4 animate-spin" />
-                <span>{{ t('invoices_page.products') }}</span>
-              </Button>
             </div>
+          </div>
+
+          <div class="space-y-2">
+            <label class="text-sm font-medium">{{ t('invoices_page.products') }}</label>
+            <InvoiceProductPicker
+              :warehouse-id="draft.warehouse_id"
+              :disabled="invoicesStore.submitting"
+              @select="onPickerSelect"
+            />
           </div>
 
           <p v-if="formErrors.items" class="text-xs text-red-600">{{ formErrors.items }}</p>
@@ -494,15 +490,30 @@ onMounted(() => {
                         <Select
                           v-if="item.product?.variations.length"
                           :model-value="item.variation_id ? String(item.variation_id) : ''"
-                          @update:model-value="value => invoicesStore.setRowVariation(idx, Number(value))"
+                          @update:model-value="value => onRowVariationChange(idx, value)"
                         >
-                          <SelectTrigger class="w-full max-w-full"><SelectValue :placeholder="t('invoices_page.select_variation')" /></SelectTrigger>
+                          <SelectTrigger
+                            class="w-full max-w-full"
+                            :aria-invalid="Boolean(formErrors[`row_${idx}_variation`])"
+                            :class="{ 'border-destructive': Boolean(formErrors[`row_${idx}_variation`]) }"
+                          >
+                            <SelectValue :placeholder="t('invoices_page.select_variation')" />
+                          </SelectTrigger>
                           <SelectContent>
                             <SelectItem v-for="variation in item.product.variations" :key="variation.id" :value="String(variation.id)">
                               {{ variation.label }}
                             </SelectItem>
                           </SelectContent>
                         </Select>
+                        <p v-if="formErrors[`row_${idx}_variation`]" class="text-xs text-red-600 whitespace-normal break-words">
+                          {{ formErrors[`row_${idx}_variation`] }}
+                        </p>
+                        <p
+                          v-if="formErrors[`row_${idx}_product`] && formErrors[`row_${idx}_product`] !== formErrors[`row_${idx}_variation`]"
+                          class="text-xs text-red-600 whitespace-normal break-words"
+                        >
+                          {{ formErrors[`row_${idx}_product`] }}
+                        </p>
                       </div>
                     </TableCell>
                     <TableCell class="block py-1.5 md:table-cell md:align-top md:min-w-[180px] md:py-3">

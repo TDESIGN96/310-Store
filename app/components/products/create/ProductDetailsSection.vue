@@ -153,9 +153,6 @@ function validateClient(): boolean {
   if (!productNameAr.value.trim())
     fieldErrors.value.name_ar = t('products_form.validation_name_ar_required')
 
-  if (!productNameEn.value.trim())
-    fieldErrors.value.name_en = t('products_form.validation_name_en_required')
-
   const s = sku.value.trim()
   if (!s)
     fieldErrors.value.sku = t('products_form.validation_sku_required')

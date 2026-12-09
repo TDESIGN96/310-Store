@@ -28,6 +28,9 @@ const priceRef = ref<InstanceType<typeof ComboPriceAssignmentSection> | null>(nu
 const loading = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
+/** Images the combo already has: the form only picks new files, so these are sent back to keep them. */
+const existingMainImage = ref<string | null>(null)
+const existingGallery = ref<string[]>([])
 const TEMP_COMBO_WAREHOUSE_ID = 1
 const TEMP_COMBO_QUANTITY = 1
 const TEMP_COMBO_MIN_QUANTITY = 0
@@ -57,6 +60,8 @@ interface ComboEditData {
   product_type?: string
   combo_items?: Array<{ product_id?: number | string; quantity?: number | string }>
   price?: string | number
+  main_image_url?: string | null
+  images?: string[]
   tiered_prices?: Array<{
     quantity_from?: string | number
     quantity_to?: string | number
@@ -138,6 +143,8 @@ async function loadProduct() {
       return
     }
     prefillProduct = p
+    existingMainImage.value = p.main_image_url || null
+    existingGallery.value = Array.isArray(p.images) ? p.images.filter(Boolean).map(String) : []
   }
   catch (error: unknown) {
     errorMessage.value = getErrorMessage(error)
@@ -208,15 +215,17 @@ async function handleSave() {
       allow_notification: false,
     })
 
-    if (detailsPayload.main_image_file) {
-      const imageUrl = await uploadFileAndGetUrl(detailsPayload.main_image_file, token)
-      payload.main_image_url = imageUrl
-    }
+    // Keep the current main image unless a new one was picked (the API resets a missing one to the placeholder).
+    const mainImage = detailsPayload.main_image_file
+      ? await uploadFileAndGetUrl(detailsPayload.main_image_file, token)
+      : existingMainImage.value
+    if (mainImage) payload.main_image = mainImage
+    // Newly picked images are added to the existing gallery; without new files the gallery is left as is.
     if (detailsPayload.additional_image_files?.length) {
       const imageUrls = await Promise.all(
         detailsPayload.additional_image_files.map((file: File) => uploadFileAndGetUrl(file, token)),
       )
-      payload.images = imageUrls
+      payload.images = [...existingGallery.value, ...imageUrls]
     }
 
     const base = config.public.apiBase as string

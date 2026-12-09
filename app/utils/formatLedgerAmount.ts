@@ -1,10 +1,15 @@
-import { signedRoundDownToCurrencyStep } from '@/utils/currencyRounding'
-import { formatDisplayNumber } from '@/utils/formatDisplayNumber'
-
 interface FormatLedgerAmountOptions {
   fallback?: string
-  roundToCurrencyStep?: boolean
 }
+
+// Ledger amounts are shown exactly as posted (distributor invoices are charged
+// unrounded company prices), so keep up to 2 decimals instead of the app-wide
+// whole-number display.
+const ledgerNumberFormat = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+  numberingSystem: 'latn',
+})
 
 export function formatLedgerAmount(
   value: unknown,
@@ -19,16 +24,12 @@ export function formatLedgerAmount(
     return fallback
   }
 
-  let num = Number(value)
+  const num = Number(value)
   if (!Number.isFinite(num)) {
     return fallback
   }
 
-  if (options.roundToCurrencyStep) {
-    num = signedRoundDownToCurrencyStep(num)
-  }
-
-  const formatted = formatDisplayNumber(Math.abs(num))
+  const formatted = ledgerNumberFormat.format(Math.abs(num))
 
   if (num > 0) {
     return `+${formatted}`

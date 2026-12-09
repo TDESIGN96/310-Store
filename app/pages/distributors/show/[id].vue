@@ -73,7 +73,8 @@ interface AllocationRow {
   product_name: string
   variation: string
   description: string
-  unit_price: number | null
+  /** Company price charged to distributors; null when not set on the variation. */
+  distributor_price: number | null
   allocated_quantity: number
   sold_quantity: number
   remaining_quantity: number
@@ -159,6 +160,12 @@ const normalizeDistributor = (raw: unknown): DistributorDetail | null => {
 const toNumber = (value: unknown, fallback = 0) => {
   const n = Number(value)
   return Number.isFinite(n) ? n : fallback
+}
+
+const toNullableNumber = (value: unknown): number | null => {
+  if (value == null || value === '') return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
 }
 
 const normalizeFilterDate = (value: string): string | undefined => {
@@ -254,9 +261,7 @@ const normalizeAllocation = (raw: unknown): AllocationRow | null => {
       || raw.variation,
     ),
     description: getString(raw.description),
-    unit_price: Number.isFinite(Number(raw.unit_price ?? variationObj?.price ?? raw.price ?? raw.custom_price ?? raw.distributor_price))
-      ? Number(raw.unit_price ?? variationObj?.price ?? raw.price ?? raw.custom_price ?? raw.distributor_price)
-      : null,
+    distributor_price: toNullableNumber(variationObj?.distributor_price ?? raw.distributor_price),
     allocated_quantity: toNumber(raw.allocated_quantity, 0),
     sold_quantity: toNumber(raw.consumed_quantity ?? raw.sold_quantity, 0),
     remaining_quantity: toNumber(raw.remaining_quantity, 0),
@@ -781,7 +786,7 @@ onMounted(async () => {
               <TableHeader class="hidden md:table-header-group">
                 <TableRow class="bg-muted/40 hover:bg-muted/40">
                   <TableHead class="min-w-[220px] rtl:text-right">{{ t('distributors_show.stock_allocation_col_product_name') }}</TableHead>
-                  <TableHead class="w-28 text-end rtl:text-right ltr:text-left">{{ t('distributors_show.allocation_unit_price') }}</TableHead>
+                  <TableHead class="w-28 text-end rtl:text-right ltr:text-left">{{ t('distributors_show.allocation_distributor_price') }}</TableHead>
                   <TableHead class="rtl:text-right">{{ t('distributors_show.stock_allocation_col_allocation_date') }}</TableHead>
                   <TableHead class="rtl:text-right">{{ t('distributors_show.stock_allocation_col_status') }}</TableHead>
                   <TableHead class="text-end">{{ t('distributors_show.stock_allocation_col_actions') }}</TableHead>
@@ -850,10 +855,16 @@ onMounted(async () => {
                     </div>
                   </TableCell>
 
-                  <!-- Unit Price -->
+                  <!-- Distributor Price -->
                   <TableCell class="flex justify-between items-center gap-2 py-1.5 md:table-cell md:py-4 md:text-end rtl:text-right ltr:text-left">
-                    <span class="text-xs font-medium text-muted-foreground md:hidden">{{ t('distributors_show.allocation_unit_price') }}</span>
-                    <span class="tabular-nums">{{ formatMoney(row.unit_price) }}</span>
+                    <span class="text-xs font-medium text-muted-foreground md:hidden">{{ t('distributors_show.allocation_distributor_price') }}</span>
+                    <span v-if="row.distributor_price != null" class="tabular-nums">{{ formatMoney(row.distributor_price) }}</span>
+                    <span
+                      v-else
+                      class="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-xs font-medium text-muted-foreground"
+                    >
+                      {{ t('distributors_show.distributor_price_not_set') }}
+                    </span>
                   </TableCell>
 
                   <!-- Date -->

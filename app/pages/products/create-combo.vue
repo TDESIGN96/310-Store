@@ -139,7 +139,7 @@ async function handleSave() {
 
     if (detailsPayload.main_image_file) {
       const imageUrl = await uploadFileAndGetUrl(detailsPayload.main_image_file, token)
-      payload.main_image_url = imageUrl
+      payload.main_image = imageUrl
     }
     if (detailsPayload.additional_image_files?.length) {
       const imageUrls = await Promise.all(

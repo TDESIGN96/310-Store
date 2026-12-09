@@ -29,7 +29,7 @@ const money = (value: unknown) => formatDisplayNumber(value)
 
 const route = useRoute()
 const productId = computed(() => String(route.params.productId))
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const productsStore = useProductsStore()
 const authStore = useAuthStore()
 const { getErrorMessage } = useApiError()
@@ -127,7 +127,9 @@ const loadProductName = async () => {
   try {
     const res = await $api<ProductShowResponse>(`/products/${productId.value}`)
     const product = res.data?.product ?? res.product ?? {}
-    productName.value = String(product.name_en ?? product.name_ar ?? product.name ?? '').trim()
+    const nameAr = String(product.name_ar ?? '').trim()
+    const nameEn = String(product.name_en ?? '').trim()
+    productName.value = (locale.value === 'ar' ? (nameAr || nameEn) : (nameEn || nameAr)) || String(product.name ?? '').trim()
   }
   catch {
     productName.value = ''

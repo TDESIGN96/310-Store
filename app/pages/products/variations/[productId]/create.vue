@@ -60,6 +60,7 @@ interface VariationForm {
   barcode: string
   price: number
   buying_price: number
+  distributor_price: number | null
   is_active: boolean
   selectedValues: Record<number, number>
   tiered_prices: TierPriceForm[]
@@ -97,6 +98,7 @@ const createEmptyVariation = (): VariationForm => ({
   barcode: '',
   price: 0,
   buying_price: 0,
+  distributor_price: null,
   is_active: true,
   selectedValues: {},
   tiered_prices: [],
@@ -109,6 +111,7 @@ const variations = ref<VariationForm[]>([createEmptyVariation()])
 const bulkSelectedValues = ref<Record<number, number[]>>({})
 const bulkPrice = ref(0)
 const bulkBuyingPrice = ref(0)
+const bulkDistributorPrice = ref<number | null>(null)
 const bulkTieredPrices = ref<TierPriceForm[]>([])
 
 function cartesian(arrays: number[][]): number[][] {
@@ -164,6 +167,7 @@ const generateBulkVariations = () => {
       barcode: '',
       price: bulkPrice.value,
       buying_price: bulkBuyingPrice.value,
+      distributor_price: bulkDistributorPrice.value,
       is_active: true,
       selectedValues,
       tiered_prices: bulkTieredPrices.value.map(tp => ({ ...tp })),
@@ -175,6 +179,7 @@ const generateBulkVariations = () => {
     v.sku.trim() !== ''
     || Number(v.price) > 0
     || Number(v.buying_price) > 0
+    || v.distributor_price != null
     || Object.keys(v.selectedValues).length > 0,
   )
 
@@ -222,6 +227,13 @@ const updateBulkTieredPrice = (payload: { key: string | number; value: string })
   tier.price = cleaned === '' ? 0 : Number(cleaned)
 }
 // ── End bulk generator ──────────────────────────────────────────────────────
+
+/** Optional price input: empty → null, otherwise a finite number. */
+const toNullablePrice = (value: unknown): number | null => {
+  if (value === '' || value == null) return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
 
 const selectedAttributeIds = computed(() => productsStore.draft.attribute_ids)
 const isWarehouseActive = (warehouse: WarehouseItem) => {
@@ -359,6 +371,7 @@ const createVariationPayload = (row: VariationForm) => {
     barcode: row.barcode,
     price: row.price,
     buying_price: row.buying_price,
+    distributor_price: row.distributor_price ?? null,
     stock_quantity: inventory.reduce((sum, invRow) => sum + Number(invRow.quantity ?? 0), 0),
     is_active: row.is_active,
     tiered_prices: tieredPrices.length ? tieredPrices : [],
@@ -391,6 +404,10 @@ const validateRow = (row: VariationForm, rowIndex: number) => {
   }
   if (!(Number(row.buying_price) > 0)) {
     fieldErrors.value[rowFieldKey(rowIndex, 'buying_price')] = t('price_assignment.validation_standard_required')
+    valid = false
+  }
+  if (row.distributor_price != null && row.distributor_price < 0) {
+    fieldErrors.value[rowFieldKey(rowIndex, 'distributor_price')] = t('products_variations.validation_distributor_price_min')
     valid = false
   }
 
@@ -606,7 +623,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-2">
+        <div class="grid gap-3 sm:grid-cols-3">
           <div>
             <label class="text-xs font-medium">{{ t('products_variations.bulk_price') }}</label>
             <Input v-model.number="bulkPrice" type="number" min="0" />
@@ -614,6 +631,17 @@ onMounted(async () => {
           <div>
             <label class="text-xs font-medium">{{ t('products_variations.bulk_buying_price') }}</label>
             <Input v-model.number="bulkBuyingPrice" type="number" min="0" />
+          </div>
+          <div>
+            <label class="text-xs font-medium">{{ t('products_variations.bulk_distributor_price') }}</label>
+            <Input
+              :model-value="bulkDistributorPrice ?? ''"
+              type="number"
+              min="0"
+              step="0.01"
+              :placeholder="t('products_variations.distributor_price_placeholder')"
+              @update:model-value="v => bulkDistributorPrice = toNullablePrice(v)"
+            />
           </div>
         </div>
 
@@ -673,7 +701,7 @@ onMounted(async () => {
           </Button>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label class="text-xs font-medium">{{ t('products_variations.variation_sku') }}</label>
             <Input v-model="row.sku" @input="clearFieldError(rowFieldKey(rowIndex, 'sku'))" />
@@ -688,6 +716,18 @@ onMounted(async () => {
             <label class="text-xs font-medium">{{ t('products_variations.buying_price') }}</label>
             <Input v-model.number="row.buying_price" type="number" min="0" @input="clearFieldError(rowFieldKey(rowIndex, 'buying_price'))" />
             <p v-if="fieldErrors[rowFieldKey(rowIndex, 'buying_price')]" class="text-xs text-red-600">{{ fieldErrors[rowFieldKey(rowIndex, 'buying_price')] }}</p>
+          </div>
+          <div>
+            <label class="text-xs font-medium">{{ t('products_variations.distributor_price') }}</label>
+            <Input
+              :model-value="row.distributor_price ?? ''"
+              type="number"
+              min="0"
+              step="0.01"
+              :placeholder="t('products_variations.distributor_price_placeholder')"
+              @update:model-value="v => { row.distributor_price = toNullablePrice(v); clearFieldError(rowFieldKey(rowIndex, 'distributor_price')) }"
+            />
+            <p v-if="fieldErrors[rowFieldKey(rowIndex, 'distributor_price')]" class="text-xs text-red-600">{{ fieldErrors[rowFieldKey(rowIndex, 'distributor_price')] }}</p>
           </div>
         </div>
 

@@ -106,7 +106,6 @@ const uploadFileAndGetUrl = async (file: File, token: string): Promise<string> =
 const validate = () => {
   const errors: Record<string, string> = {}
   if (!draft.value.name_ar.trim()) errors.name_ar = t('products_form.validation_name_ar_required')
-  if (!draft.value.name_en.trim()) errors.name_en = t('products_form.validation_name_en_required')
   if (!draft.value.category_id) errors.category_id = t('products_form.validation_category_required')
   if (!draft.value.unit_id) errors.unit_id = t('products_form.validation_unit_required')
   const allFiles = [mainImageFile.value, ...additionalImageFiles.value].filter(Boolean) as File[]
@@ -242,7 +241,7 @@ onMounted(async () => {
           <CardContent class="space-y-8 px-4 py-5 sm:px-6 sm:py-6">
             <div class="grid grid-cols-1 gap-5 md:grid-cols-2 md:gap-6">
               <div class="space-y-2">
-                <label class="text-sm font-medium leading-none">{{ t('products_form.name_ar') }}</label>
+                <label class="text-sm font-medium leading-none">{{ t('products_form.name_ar') }} <span class="text-red-500">*</span></label>
                 <p class="text-xs text-muted-foreground">{{ t('products_variations.hint_name_ar') }}</p>
                 <Input v-model="draft.name_ar" class="mt-0.5" :aria-invalid="Boolean(formErrors.name_ar)" />
                 <p v-if="formErrors.name_ar" class="text-xs text-red-600">{{ formErrors.name_ar }}</p>

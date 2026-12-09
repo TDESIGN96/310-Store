@@ -24,7 +24,17 @@ export interface QuotationProductOption {
   price: number
   is_available: boolean
   is_combo: boolean
+  /** 140×140 thumbnail (shown at 70×70); null until generated. */
+  thumbnail_url?: string | null
+  main_image_url?: string | null
   variations: QuotationProductVariation[]
+}
+
+export interface ProductListPage {
+  products: QuotationProductOption[]
+  currentPage: number
+  lastPage: number
+  hasMore: boolean
 }
 
 const toNumber = (value: unknown, fallback = 0): number => {
@@ -33,6 +43,11 @@ const toNumber = (value: unknown, fallback = 0): number => {
 }
 
 const toBool = (value: unknown): boolean => value === true || value === 1 || value === '1' || value === 'true'
+
+const toOptionalUrl = (value: unknown): string | null => {
+  const url = typeof value === 'string' ? value.trim() : ''
+  return url || null
+}
 
 const normalizeVariation = (raw: Record<string, unknown>): QuotationProductVariation => ({
   id: toNumber(raw.id, 0),
@@ -61,6 +76,8 @@ const normalizeProduct = (raw: Record<string, unknown>): QuotationProductOption 
   price: toNumber(raw.price, 0),
   is_available: raw.is_available === undefined ? true : toBool(raw.is_available),
   is_combo: toBool(raw.is_combo),
+  thumbnail_url: toOptionalUrl(raw.thumbnail_url),
+  main_image_url: toOptionalUrl(raw.main_image_url),
   variations: (Array.isArray(raw.variations) ? raw.variations : [])
     .map(row => normalizeVariation(row as Record<string, unknown>))
     .filter(variation => variation.id > 0 && variation.is_active && variation.is_available),
@@ -90,6 +107,20 @@ const extractProductDetail = (payload: unknown): QuotationProductOption | null =
   const normalized = normalizeProduct(productCandidate)
   return normalized.id > 0 ? normalized : null
 }
+
+const extractPagination = (payload: unknown): { current_page: number, last_page: number } | null => {
+  if (!payload || typeof payload !== 'object') return null
+  const root = payload as Record<string, unknown>
+  const nested = root.data && typeof root.data === 'object' ? root.data as Record<string, unknown> : null
+  const raw = (nested?.pagination ?? root.pagination) as Record<string, unknown> | undefined
+  if (!raw || typeof raw !== 'object') return null
+  const current = Number(raw.current_page)
+  const last = Number(raw.last_page)
+  if (!Number.isFinite(current) || !Number.isFinite(last)) return null
+  return { current_page: current, last_page: last }
+}
+
+const isSellable = (product: QuotationProductOption) => !product.is_combo && product.is_available
 
 export interface SearchProductsOptions {
   warehouseId?: number
@@ -146,6 +177,45 @@ export const useQuotationProducts = () => {
     }
   }
 
+  /** Server-side filters shared by the invoice product picker (stock in warehouse, non-combo, available). */
+  const pickerParams = (warehouseId: number, page: number, perPage: number): Record<string, string | number> => {
+    const params: Record<string, string | number> = { page, per_page: perPage }
+    appendListFilter(params, 0, 'warehouse_id', warehouseId)
+    appendListFilter(params, 1, 'is_combo', 0)
+    appendListFilter(params, 2, 'is_available', 1)
+    return params
+  }
+
+  /** Top sellers by quantity sold (default picker view). */
+  const fetchBestSelling = async (warehouseId: number, limit = 12): Promise<QuotationProductOption[]> => {
+    const params = pickerParams(warehouseId, 1, limit)
+    params.best_selling = 1
+    const res = await $api('/products', { params })
+    return extractProductsList(res).filter(isSellable)
+  }
+
+  /** Paginated product list for the picker; pass `search` to page through search results. */
+  const listProducts = async (
+    warehouseId: number,
+    page = 1,
+    options?: { search?: string, perPage?: number },
+  ): Promise<ProductListPage> => {
+    const perPage = options?.perPage ?? 24
+    const params = pickerParams(warehouseId, page, perPage)
+    const text = options?.search?.trim()
+    if (text) {
+      params.search = text
+      params.name = text
+    }
+    const res = await $api('/products', { params })
+    const all = extractProductsList(res)
+    const products = all.filter(isSellable)
+    const pagination = extractPagination(res)
+    const currentPage = pagination?.current_page ?? page
+    const lastPage = pagination?.last_page ?? (all.length >= perPage ? page + 1 : page)
+    return { products, currentPage, lastPage, hasMore: currentPage < lastPage }
+  }
+
   const getProductById = async (productId: number): Promise<QuotationProductOption | null> => {
     if (!productId) return null
     const res = await $api(`/products/${productId}`)
@@ -185,6 +255,8 @@ export const useQuotationProducts = () => {
     loadingProducts,
     resolvingBarcode,
     searchProducts,
+    fetchBestSelling,
+    listProducts,
     getProductById,
     lookupBarcode,
   }

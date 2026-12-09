@@ -12,6 +12,8 @@ export interface DraftVariation {
   barcode: string
   price: number
   buying_price: number
+  /** Company price charged to distributors. `undefined` = not returned by the API (distributor users). */
+  distributor_price?: number | null
   stock_quantity: number
   is_active: boolean
   warehouse_id: number | null
@@ -64,6 +66,12 @@ const toNumber = (v: unknown, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback
 }
 
+const toNullablePrice = (v: unknown): number | null => {
+  if (v == null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
 const draftVariationFromApi = (row: Record<string, unknown>): DraftVariation => {
   const attrValues = Array.isArray(row.attribute_values) ? row.attribute_values as Array<Record<string, unknown>> : []
   return {
@@ -72,6 +80,7 @@ const draftVariationFromApi = (row: Record<string, unknown>): DraftVariation => 
     barcode: String(row.barcode ?? ''),
     price: toNumber(row.price, 0),
     buying_price: toNumber(row.buying_price, 0),
+    distributor_price: 'distributor_price' in row ? toNullablePrice(row.distributor_price) : undefined,
     stock_quantity: toNumber(row.stock_quantity, 0),
     is_active: row.is_active !== false && row.is_active !== 0 && row.is_active !== '0',
     warehouse_id: toNumber((row.inventory as any)?.[0]?.warehouse_id ?? ((row.inventory as any)?.[0]?.warehouse as any)?.id, 0) || null,
@@ -115,11 +124,12 @@ export const useProductsStore = defineStore('products', () => {
 
   const createProductPayload = (includeVariations = false) => ({
     name_ar: draft.value.name_ar,
-    name_en: draft.value.name_en,
+    name_en: draft.value.name_en.trim() || null,
     price: 10,
     description: draft.value.description || undefined,
     main_image: draft.value.main_image || undefined,
-    images: draft.value.images.length ? draft.value.images : undefined,
+    // Always sent (even empty): the API replaces the gallery with this list and keeps it when omitted.
+    images: draft.value.images.filter(Boolean),
     category_id: draft.value.category_id,
     unit_id: draft.value.unit_id,
     is_combo: draft.value.is_combo,
@@ -130,6 +140,8 @@ export const useProductsStore = defineStore('products', () => {
         barcode: v.barcode,
         price: v.price,
         buying_price: v.buying_price,
+        // Omitted (undefined) when the API never sent it, so saving can't wipe the stored price.
+        distributor_price: v.distributor_price,
         stock_quantity: v.stock_quantity,
         is_active: v.is_active,
         attribute_value_ids: v.attribute_value_ids,

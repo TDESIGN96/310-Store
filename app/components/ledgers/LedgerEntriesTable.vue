@@ -87,7 +87,7 @@ const { t } = useI18n()
           </TableCell>
           <TableCell v-if="showUser" class="text-sm">{{ entry.user?.name || '—' }}</TableCell>
           <TableCell class="text-end text-sm font-medium" :class="ledgerAmountClass(entry.amount)">
-            {{ formatLedgerAmount(entry.amount, { roundToCurrencyStep: entry.type === 'invoice_adjustment' }) }}
+            {{ formatLedgerAmount(entry.amount) }}
           </TableCell>
           <TableCell class="text-end text-sm tabular-nums">
             {{ entry.running_balance ? formatLedgerAmount(entry.running_balance) : '—' }}
