@@ -6,10 +6,16 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { QuotationProductOption } from '@/composables/useQuotationProducts'
 
-const props = defineProps<{
-  warehouseId: number | null | undefined
+const props = withDefaults(defineProps<{
+  warehouseId?: number | null
   disabled?: boolean
-}>()
+  /** When false, products from every warehouse are listed until one is chosen. */
+  requireWarehouse?: boolean
+}>(), {
+  warehouseId: null,
+  disabled: false,
+  requireWarehouse: true,
+})
 
 const emit = defineEmits<{
   select: [product: QuotationProductOption]
@@ -41,7 +47,7 @@ let requestToken = 0
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let addedTimer: ReturnType<typeof setTimeout> | null = null
 
-const noWarehouse = computed(() => !props.warehouseId)
+const noWarehouse = computed(() => props.requireWarehouse && !props.warehouseId)
 const controlsDisabled = computed(() => noWarehouse.value || Boolean(props.disabled))
 const mode = computed<PickerMode>(() => {
   if (appliedSearch.value) return 'search'
@@ -77,8 +83,8 @@ const markImageBroken = (url: string | null) => {
 }
 
 const load = async (append = false) => {
-  const warehouseId = props.warehouseId
-  if (!warehouseId) {
+  const warehouseId = props.warehouseId ?? null
+  if (noWarehouse.value) {
     products.value = []
     hasMore.value = false
     loadError.value = ''

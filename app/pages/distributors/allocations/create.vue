@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { ArrowRight, Barcode, Boxes, Loader2, Plus, Search, Trash2 } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { ArrowRight, Barcode, Boxes, Loader2, Plus, Trash2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,6 +20,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { formatDisplayNumber } from '@/utils/formatDisplayNumber'
+import InvoiceProductPicker from '@/components/invoices/InvoiceProductPicker.vue'
+import type { QuotationProductOption } from '@/composables/useQuotationProducts'
 
 definePageMeta({ layout: 'default' })
 
@@ -27,10 +29,6 @@ interface LookupWarehouse {
   id: string
   label: string
   availableStock: number
-  minQty: number | null
-  maxQty: number | null
-  thresholdActive: boolean
-  canOverrideThreshold: boolean
 }
 
 interface LookupVariation {
@@ -57,22 +55,16 @@ interface AllocationRowDraft {
   variation_id: string
   warehouse_id: string
   description: string
-  quantity: number
   unit: string
   available_stock: number
   /** Read-only company price for distributors; null when not set on the variation. */
   distributor_price: number | null
-  threshold_active: boolean
-  threshold_min: number | null
-  threshold_max: number | null
-  can_override_threshold: boolean
 }
 
 interface RowFieldErrors {
   product_id?: string
   variation_id?: string
   warehouse_id?: string
-  quantity?: string
 }
 
 const route = useRoute()
@@ -88,13 +80,9 @@ const distributorActive = ref(false)
 const distributorLoading = ref(false)
 const distributorError = ref('')
 
-const lookupResults = ref<LookupProduct[]>([])
 const lookupLoading = ref(false)
 const lookupError = ref('')
-const searchQuery = ref('')
 const barcodeQuery = ref('')
-let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
-const thresholdOverridePermission = ref(false)
 const productPickerRef = ref<HTMLElement | null>(null)
 const pickerHighlighted = ref(false)
 let pickerHighlightTimer: ReturnType<typeof setTimeout> | null = null
@@ -119,19 +107,14 @@ const createEmptyRow = (): AllocationRowDraft => ({
   variation_id: '',
   warehouse_id: '',
   description: '',
-  quantity: 0,
   unit: '',
   available_stock: 0,
   distributor_price: null,
-  threshold_active: false,
-  threshold_min: null,
-  threshold_max: null,
-  can_override_threshold: false,
 })
 
 const focusProductPicker = () => {
   productPickerRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  productPickerRef.value?.querySelector('input')?.focus()
+  productPickerRef.value?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
   pickerHighlighted.value = true
   if (pickerHighlightTimer) clearTimeout(pickerHighlightTimer)
   pickerHighlightTimer = setTimeout(() => { pickerHighlighted.value = false }, 2200)
@@ -174,14 +157,6 @@ const getWarehouseOptions = (row: AllocationRowDraft): LookupWarehouse[] => {
       byId.set(warehouse.id, {
         ...existing,
         availableStock: existing.availableStock + warehouse.availableStock,
-        thresholdActive: existing.thresholdActive || warehouse.thresholdActive,
-        canOverrideThreshold: existing.canOverrideThreshold || warehouse.canOverrideThreshold,
-        minQty: existing.minQty != null && warehouse.minQty != null
-          ? Math.min(existing.minQty, warehouse.minQty)
-          : (existing.minQty ?? warehouse.minQty),
-        maxQty: existing.maxQty != null && warehouse.maxQty != null
-          ? Math.max(existing.maxQty, warehouse.maxQty)
-          : (existing.maxQty ?? warehouse.maxQty),
       })
     })
   })
@@ -202,25 +177,10 @@ const normalizeWarehouse = (raw: unknown): LookupWarehouse | null => {
     ?? raw.quantity,
     0,
   )
-  const minQty = Number.isFinite(Number(raw.min_allocation_qty ?? raw.threshold_min_quantity ?? raw.minimum_qty))
-    ? Number(raw.min_allocation_qty ?? raw.threshold_min_quantity ?? raw.minimum_qty)
-    : Number.isFinite(Number(raw.min_quantity))
-      ? Number(raw.min_quantity)
-    : null
-  const maxQty = Number.isFinite(Number(raw.max_allocation_qty ?? raw.threshold_max_quantity ?? raw.maximum_qty))
-    ? Number(raw.max_allocation_qty ?? raw.threshold_max_quantity ?? raw.maximum_qty)
-    : null
-  const thresholdActive = Boolean(raw.threshold_active ?? raw.has_threshold_restriction ?? raw.is_threshold_active)
-  const canOverrideThreshold = Boolean(raw.can_override_threshold ?? raw.override_permission)
-
   return {
     id,
     label,
     availableStock,
-    minQty,
-    maxQty,
-    thresholdActive,
-    canOverrideThreshold,
   }
 }
 
@@ -245,8 +205,6 @@ const normalizeVariation = (raw: unknown): LookupVariation | null => {
         name_en: isRecord(inventoryItem.warehouse) ? inventoryItem.warehouse.name_en : undefined,
         name_ar: isRecord(inventoryItem.warehouse) ? inventoryItem.warehouse.name_ar : undefined,
         available_stock: inventoryItem.quantity ?? inventoryItem.available_stock ?? inventoryItem.stock_available,
-        min_quantity: inventoryItem.min_quantity,
-        can_override_threshold: inventoryItem.can_override_threshold,
       }
     })
     : Array.isArray(raw.warehouses)
@@ -322,13 +280,6 @@ const mergeProducts = (products: LookupProduct[]): LookupProduct[] => {
 const extractLookupProducts = (payload: unknown): LookupProduct[] => {
   const root = isRecord(payload) ? payload : {}
   const nested = isRecord(root.data) ? root.data : null
-  thresholdOverridePermission.value = Boolean(
-    nested?.can_override_threshold
-    ?? root.can_override_threshold
-    ?? nested?.override_permission
-    ?? root.override_permission,
-  )
-
   const productsRaw = Array.isArray(nested?.products)
     ? nested.products
     : Array.isArray(root.products)
@@ -363,7 +314,6 @@ const extractLookupProducts = (payload: unknown): LookupProduct[] => {
             id: item.warehouse_id,
             name: item.warehouse,
             available_stock: item.available_stock,
-            can_override_threshold: item.can_override_threshold,
           }
       const warehouse = normalizeWarehouse(warehouseCandidate)
       const variation = normalizeVariation({
@@ -400,13 +350,10 @@ const loadLookupProducts = async (params: { search?: string, barcode?: string } 
         per_page: 100,
       },
     })
-    const products = extractLookupProducts(response)
-    lookupResults.value = products
-    return products
+    return extractLookupProducts(response)
   }
   catch (error: unknown) {
     lookupError.value = getErrorMessage(error)
-    lookupResults.value = []
     return []
   }
   finally {
@@ -426,10 +373,6 @@ const applyProductToRow = (row: AllocationRowDraft, product: LookupProduct, vari
   row.warehouse_id = ''
   row.unit = ''
   row.available_stock = 0
-  row.threshold_active = false
-  row.threshold_min = null
-  row.threshold_max = null
-  row.can_override_threshold = false
   row.distributor_price = null
 
   if (variationId && product.variations.some(v => v.id === variationId)) {
@@ -445,72 +388,23 @@ const addProductFromLookup = (product: LookupProduct, variationId: string | null
   applyProductToRow(target, product, variationId)
 }
 
-const selectProductResult = (productId: string) => {
-  const selected = lookupResults.value.find(item => item.id === productId)
-  if (!selected) return
-  addProductFromLookup(selected)
-  searchQuery.value = ''
-  lookupResults.value = []
-}
-
-const showAllProducts = async () => {
-  lookupResults.value = await loadLookupProducts({ search: '' })
+/** A product picked in the grid: rebuild it in this page's shape from the raw API product. */
+const onPickerSelect = (option: QuotationProductOption) => {
+  const product = option.raw ? normalizeProduct(option.raw) : null
+  if (product) addProductFromLookup(product)
 }
 
 const onVariationChange = (row: AllocationRowDraft) => {
   const variation = getVariationOptions(row).find(v => v.id === row.variation_id)
   row.warehouse_id = ''
   row.available_stock = 0
-  row.threshold_active = false
-  row.threshold_min = null
-  row.threshold_max = null
-  row.can_override_threshold = thresholdOverridePermission.value
   row.unit = variation?.unit || ''
   row.distributor_price = variation?.distributorPrice ?? null
-}
-
-const fetchThresholdMetadata = async (row: AllocationRowDraft) => {
-  if (!distributorId.value || !row.variation_id || !row.warehouse_id) return
-  try {
-    const response = await $api<Record<string, unknown>>('/distributors/allocations', {
-      params: {
-        distributor_id: distributorId.value,
-        variation_id: row.variation_id,
-        warehouse_id: row.warehouse_id,
-        metadata: 'threshold',
-      },
-    })
-    const root = isRecord(response) ? response : {}
-    const nested = isRecord(root.data) ? root.data : null
-    const meta = (isRecord(nested?.threshold) ? nested?.threshold : null) || (isRecord(root.threshold) ? root.threshold : null)
-    if (!meta) return
-    row.threshold_active = Boolean(meta.threshold_active ?? row.threshold_active)
-    row.threshold_min = Number.isFinite(Number(meta.min_quantity ?? meta.min_allocation_qty))
-      ? Number(meta.min_quantity ?? meta.min_allocation_qty)
-      : row.threshold_min
-    row.threshold_max = Number.isFinite(Number(meta.max_quantity ?? meta.max_allocation_qty))
-      ? Number(meta.max_quantity ?? meta.max_allocation_qty)
-      : row.threshold_max
-    row.can_override_threshold = Boolean(
-      meta.can_override_threshold
-      ?? meta.override_permission
-      ?? row.can_override_threshold
-      ?? thresholdOverridePermission.value,
-    )
-  }
-  catch {
-    // Secondary metadata API is best-effort; keep inventory-derived values.
-  }
 }
 
 const onWarehouseChange = (row: AllocationRowDraft) => {
   const warehouse = getWarehouseOptions(row).find(w => w.id === row.warehouse_id)
   row.available_stock = warehouse?.availableStock ?? 0
-  row.threshold_active = warehouse?.thresholdActive ?? false
-  row.threshold_min = warehouse?.minQty ?? null
-  row.threshold_max = warehouse?.maxQty ?? null
-  row.can_override_threshold = Boolean(warehouse?.canOverrideThreshold || thresholdOverridePermission.value)
-  fetchThresholdMetadata(row)
 }
 
 const addRow = () => {
@@ -535,18 +429,6 @@ const handleBarcodeSubmit = async () => {
   addProductFromLookup(matched, matchedVariation?.id ?? null)
   barcodeQuery.value = ''
 }
-
-watch(searchQuery, (value) => {
-  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
-  const text = value.trim()
-  if (!text) {
-    lookupResults.value = []
-    return
-  }
-  searchDebounceTimer = setTimeout(() => {
-    loadLookupProducts({ search: text })
-  }, 350)
-})
 
 const normalizeDistributorStatus = (value: unknown): 'active' | 'inactive' => {
   const status = getString(value).toLowerCase()
@@ -604,21 +486,6 @@ const validateRows = (): boolean => {
       errors.warehouse_id = t('distributors_show.allocation_validation_warehouse_required')
     }
 
-    const quantity = Number(row.quantity)
-    if (Number.isFinite(quantity) && quantity > 0) {
-      if (quantity > row.available_stock) {
-        errors.quantity = t('distributors_show.allocation_validation_quantity_exceeds_stock')
-      }
-      if (row.threshold_active && !row.can_override_threshold) {
-        if (row.threshold_min != null && quantity < row.threshold_min) {
-          errors.quantity = t('distributors_show.allocation_validation_quantity_below_threshold', { min: row.threshold_min })
-        }
-        if (row.threshold_max != null && quantity > row.threshold_max) {
-          errors.quantity = t('distributors_show.allocation_validation_quantity_above_threshold', { max: row.threshold_max })
-        }
-      }
-    }
-
     if (Object.keys(errors).length > 0) nextErrors[row.key] = errors
     else if ((hasVariation || hasProduct) && row.warehouse_id) validRows += 1
   })
@@ -633,18 +500,14 @@ const validateRows = (): boolean => {
 
 const buildAllocationItem = (row: AllocationRowDraft) => {
   if (!row.warehouse_id) return null
-  const qty = Number(row.quantity)
-  const quantity = Number.isFinite(qty) && qty > 0 ? qty : undefined
   const base: {
     warehouse_id: number
     description?: string
-    quantity?: number
     variation_id?: number
     product_id?: number
   } = {
     warehouse_id: Number(row.warehouse_id),
     description: row.description || undefined,
-    ...(quantity !== undefined ? { quantity } : {}),
   }
   if (row.variation_id) {
     return { ...base, variation_id: Number(row.variation_id) }
@@ -685,7 +548,6 @@ const submitAllocation = async () => {
           warehouse_id: item.warehouse_id,
           ...(item.variation_id != null ? { variation_id: item.variation_id } : {}),
           ...(item.product_id != null ? { product_id: item.product_id } : {}),
-          ...(item.quantity != null ? { quantity: item.quantity } : {}),
         })),
       },
     })
@@ -748,63 +610,28 @@ onMounted(async () => {
         :class="pickerHighlighted ? 'ring-2 ring-primary/70 ring-offset-2 ring-offset-background' : ''"
       >
         <div class="grid gap-4 md:grid-cols-2">
-          <div
-            class="space-y-2 rounded-lg transition-shadow"
-            :class="pickerHighlighted ? 'ring-1 ring-primary/50' : ''"
-          >
-            <label class="text-sm font-medium">{{ $t('distributors_show.stock_allocation_col_product_name') }}</label>
-            <div class="relative">
-              <Search class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                v-model="searchQuery"
-                class="ps-9 h-10"
-                :placeholder="$t('distributors_show.allocation_product_search_placeholder')"
-              />
-            </div>
-            <div v-if="lookupLoading" class="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 class="size-3.5 animate-spin" />
-              {{ $t('common.loading') }}
-            </div>
-            <div
-              v-else-if="lookupResults.length"
-              class="max-h-52 overflow-y-auto rounded-lg border bg-background shadow-sm divide-y"
-            >
-              <button
-                v-for="product in lookupResults"
-                :key="product.id"
-                type="button"
-                class="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-start text-sm transition-colors hover:bg-muted/50"
-                @click="selectProductResult(product.id)"
-              >
-                <div class="min-w-0 flex-1">
-                  <p class="font-medium truncate">{{ productDisplayName(product) }}</p>
-                </div>
-                <span class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  {{ product.variations.length }} {{ $t('distributors_show.stock_allocation_col_variation') }}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="space-y-2 rounded-lg transition-shadow"
-            :class="pickerHighlighted ? 'ring-1 ring-primary/50' : ''"
-          >
+          <div class="space-y-2">
             <label class="text-sm font-medium">{{ $t('distributors_show.allocation_barcode') }}</label>
             <div class="relative">
               <Barcode class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 v-model="barcodeQuery"
-                class="ps-9 h-10 font-mono"
+                class="ps-9 pe-9 h-10 font-mono"
                 :placeholder="$t('distributors_show.allocation_barcode_placeholder')"
                 @keydown.enter.prevent="handleBarcodeSubmit"
               />
+              <Loader2 v-if="lookupLoading" class="absolute end-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
             </div>
-            <Button type="button" variant="outline" class="h-10 w-full gap-2 md:w-auto" :disabled="lookupLoading" @click="showAllProducts">
-              <Loader2 v-if="lookupLoading" class="size-4 animate-spin" />
-              <span>{{ $t('distributors_show.allocation_show_all_products') }}</span>
-            </Button>
           </div>
+        </div>
+
+        <div
+          class="space-y-2 rounded-lg transition-shadow"
+          :class="pickerHighlighted ? 'ring-1 ring-primary/50' : ''"
+        >
+          <label class="text-sm font-medium">{{ $t('distributors_show.stock_allocation_col_product_name') }}</label>
+          <!-- Same picker as the invoice screen; assignments aren't tied to one warehouse, so it lists every warehouse's products. -->
+          <InvoiceProductPicker :require-warehouse="false" @select="onPickerSelect" />
         </div>
         <p class="text-xs text-muted-foreground">
           {{ $t('distributors_show.allocation_choose_product_hint') }}
@@ -837,7 +664,6 @@ onMounted(async () => {
             <TableHeader class="hidden md:table-header-group">
               <TableRow class="bg-muted/40 hover:bg-muted/40">
                 <TableHead class="min-w-[320px] text-start">{{ $t('distributors_show.stock_allocation_col_product_name') }}</TableHead>
-                <TableHead class="text-start">{{ $t('distributors_show.allocation_quantity') }}</TableHead>
                 <TableHead class="text-start">{{ $t('distributors_show.allocation_distributor_price') }}</TableHead>
                 <TableHead class="text-start">{{ $t('distributors_show.stock_allocation_col_actions') }}</TableHead>
               </TableRow>
@@ -953,23 +779,6 @@ onMounted(async () => {
                 </TableCell>
 
                
-
-                <!-- Qty -->
-                <TableCell class="block py-1.5 md:table-cell md:align-top md:overflow-hidden md:whitespace-normal md:py-3">
-                  <span class="block text-xs font-medium text-muted-foreground mb-1 md:hidden">
-                    {{ $t('distributors_show.allocation_quantity') }}
-                  </span>
-                  <div class="flex w-full max-w-full min-w-0 flex-col gap-1">
-                    <Input
-                      :model-value="row.quantity || ''"
-                      type="number"
-                      min="0"
-                      class="h-9 w-full text-start tabular-nums"
-                      @update:model-value="value => row.quantity = Math.max(0, Number(value) || 0)"
-                    />
-                    <p v-if="getRowError(row).quantity" class="max-w-full whitespace-normal break-words text-start text-xs leading-snug text-red-600">{{ getRowError(row).quantity }}</p>
-                  </div>
-                </TableCell>
 
                 <!-- Distributor Price -->
                 <TableCell class="block py-1.5 md:table-cell md:align-top md:overflow-hidden md:whitespace-normal md:py-3">

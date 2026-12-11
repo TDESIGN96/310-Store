@@ -5,7 +5,6 @@ import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import SalesDocumentPrint from '@/components/documents/SalesDocumentPrint.vue'
 import { useInvoicesStore } from '@/stores/invoices'
 import { formatDisplayDate } from '@/utils/formatDisplayDate'
 import { formatDisplayNumber, formatDisplayGrandTotal } from '@/utils/formatDisplayNumber'
@@ -16,7 +15,7 @@ const route = useRoute()
 const id = computed(() => String(route.params.id))
 const { t, locale } = useI18n()
 const { canAccess } = usePermissions()
-const { print } = usePrint()
+const { openInvoicePdf, openingPdf } = useInvoicePdf()
 const canViewInvoices = computed(() => canAccess('invoices'))
 const invoicesStore = useInvoicesStore()
 const loading = ref(false)
@@ -132,70 +131,17 @@ const itemLineDiscount = (row: Record<string, unknown>) => {
   return asNumber(row.discount) * asNumber(row.qty)
 }
 
-const printFields = computed(() => {
-  const current = invoice.value
-  if (!current) return []
-  const fields = [
-    { label: t('transport_invoices_page.reference_number'), value: String(current.reference_number || `#${current.id}`) },
-    { label: t('transport_invoices_page.shipment_status_label'), value: String(current.shipment_status_label || '—') },
-    { label: t('transport_invoices_page.col_status'), value: statusLabel.value },
-    { label: t('transport_invoices_page.customer_name'), value: String(current.customer_name || '—') },
-    { label: t('transport_invoices_page.warehouse'), value: warehouseName.value },
-    { label: t('transport_invoices_page.customer_mobile'), value: String(current.customer_mobile || '—') },
-    { label: t('transport_invoices_page.district'), value: districtName.value || t('transport_invoices_page.district_unassigned') },
-    { label: t('transport_invoices_page.address'), value: String(current.address || '—') },
-    { label: t('transport_invoices_page.invoice_date'), value: fmtDate(current.invoice_date) },
-    { label: t('transport_invoices_page.supply_date'), value: fmtDate(current.supply_date) },
-    { label: t('transport_invoices_page.delivery_by'), value: deliveryByLabel.value },
-  ]
-  if (showDeliveryAgentFields.value) {
-    fields.push(
-      { label: t('transport_invoices_page.delivery_agent_name'), value: deliveryAgentName.value || '—' },
-      { label: t('transport_invoices_page.delivery_agent_mobile'), value: deliveryAgentMobile.value || '—' },
-    )
-  }
-  return fields
-})
-
-const printItems = computed(() => items.value.map(item => ({
-  product: productLabel(item),
-  description: productDescription(item) || undefined,
-  variation: variationLabel(item),
-  qty: String(asNumber(item.qty)),
-  unitPrice: money(item.unit_price),
-  discountPercentage: money(itemDiscountPercentage(item)),
-  lineDiscount: money(itemLineDiscount(item)),
-  rowTotal: money(item.row_total),
-})))
-
-const printTotals = computed(() => {
-  const current = invoice.value
-  if (!current) return []
-  const totals: Array<{ label: string; value: string; emphasize?: boolean }> = [
-    { label: t('transport_invoices_page.subtotal'), value: money(current.subtotal) },
-    { label: t('transport_invoices_page.total_discount'), value: money(current.total_discount) },
-  ]
-  if (showDeliveryFee.value) {
-    totals.push({ label: t('transport_invoices_page.delivery_fees'), value: money(deliveryFeeValue.value) })
-  }
-  if (showOtherFee.value) {
-    totals.push({ label: t('transport_invoices_page.other_fees'), value: money(otherFeeValue.value) })
-  }
-  totals.push({ label: t('transport_invoices_page.grand_total'), value: grandTotal(current.grand_total), emphasize: true })
-  return totals
-})
-
-const asPrintHtml = (value: unknown) => {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  return trimmed ? trimmed : undefined
-}
-
 const markingPrinted = ref(false)
+/** Opens the invoice's label PDF; a pending invoice is then marked as printed. */
 const onPrintClick = async () => {
-  print()
   const current = invoice.value
-  if (!current || String(current.status) !== 'pending') return
+  if (!current) return
+  const opened = await openInvoicePdf(current.id as string | number, String(current.reference_number || ''))
+  if (!opened) {
+    toast.error(t('transport_invoices_page.print_pdf_error'))
+    return
+  }
+  if (String(current.status) !== 'pending') return
   markingPrinted.value = true
   try {
     await invoicesStore.updateInvoiceStatus(current.id as string | number, 'printed')
@@ -237,7 +183,7 @@ onMounted(async () => {
         <p class="text-sm text-muted-foreground">{{ t('transport_invoices_page.view_subtitle', { id }) }}</p>
       </div>
       <div v-if="invoice" class="flex items-center gap-2 shrink-0">
-        <Button variant="outline" class="gap-2" :disabled="markingPrinted" @click="onPrintClick">
+        <Button variant="outline" class="gap-2" :disabled="markingPrinted || openingPdf" @click="onPrintClick">
           <Printer class="size-4" />
           {{ t('common.print') }}
         </Button>
@@ -355,27 +301,6 @@ onMounted(async () => {
         <Card class="gap-0 overflow-hidden py-0 shadow-sm"><div class="border-b bg-section-notes border-section-notes text-Black px-4 py-3.5 sm:px-6"><h2 class="text-base font-semibold">{{ t('transport_invoices_page.notes_section') }}</h2></div><CardContent class="px-4 py-5 text-sm sm:px-6 sm:py-6"><div class="rich-text-content prose prose-sm max-w-none dark:prose-invert" v-html="invoice.notes || '—'" /></CardContent></Card>
       </div>
 
-      <SalesDocumentPrint
-        :title="t('transport_invoices_page.view_title')"
-        :reference="String(invoice.reference_number || `#${invoice.id}`)"
-        :fields="printFields"
-        :description-label="t('transport_invoices_page.invoice_description')"
-        :description-html="asPrintHtml(invoice.description)"
-        :items-label="t('transport_invoices_page.items_section')"
-        :product-label="t('transport_invoices_page.col_product')"
-        :variation-label="t('transport_invoices_page.variation')"
-        :qty-label="t('transport_invoices_page.qty')"
-        :unit-price-label="t('transport_invoices_page.unit_price')"
-        :discount-percentage-label="t('transport_invoices_page.discount_percentage')"
-        :line-discount-label="t('transport_invoices_page.line_discount')"
-        :row-total-label="t('transport_invoices_page.row_total')"
-        :items="printItems"
-        :totals="printTotals"
-        :terms-label="t('transport_invoices_page.terms_section')"
-        :terms-html="asPrintHtml(invoice.terms)"
-        :notes-label="t('transport_invoices_page.notes_section')"
-        :notes-html="asPrintHtml(invoice.notes)"
-      />
     </template>
   </div>
 </template>

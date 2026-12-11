@@ -28,6 +28,8 @@ export interface QuotationProductOption {
   thumbnail_url?: string | null
   main_image_url?: string | null
   variations: QuotationProductVariation[]
+  /** The product exactly as the API returned it, for screens that need fields not normalized here. */
+  raw?: Record<string, unknown>
 }
 
 export interface ProductListPage {
@@ -81,6 +83,7 @@ const normalizeProduct = (raw: Record<string, unknown>): QuotationProductOption 
   variations: (Array.isArray(raw.variations) ? raw.variations : [])
     .map(row => normalizeVariation(row as Record<string, unknown>))
     .filter(variation => variation.id > 0 && variation.is_active && variation.is_available),
+  raw,
 })
 
 const extractProductsList = (payload: unknown): QuotationProductOption[] => {
@@ -177,17 +180,21 @@ export const useQuotationProducts = () => {
     }
   }
 
-  /** Server-side filters shared by the invoice product picker (stock in warehouse, non-combo, available). */
-  const pickerParams = (warehouseId: number, page: number, perPage: number): Record<string, string | number> => {
+  /**
+   * Server-side filters shared by the product picker: non-combo, available and,
+   * when a warehouse is given, stocked in it (null = any warehouse).
+   */
+  const pickerParams = (warehouseId: number | null, page: number, perPage: number): Record<string, string | number> => {
     const params: Record<string, string | number> = { page, per_page: perPage }
-    appendListFilter(params, 0, 'warehouse_id', warehouseId)
-    appendListFilter(params, 1, 'is_combo', 0)
-    appendListFilter(params, 2, 'is_available', 1)
+    let filterIndex = 0
+    if (warehouseId) appendListFilter(params, filterIndex++, 'warehouse_id', warehouseId)
+    appendListFilter(params, filterIndex++, 'is_combo', 0)
+    appendListFilter(params, filterIndex++, 'is_available', 1)
     return params
   }
 
   /** Top sellers by quantity sold (default picker view). */
-  const fetchBestSelling = async (warehouseId: number, limit = 12): Promise<QuotationProductOption[]> => {
+  const fetchBestSelling = async (warehouseId: number | null, limit = 12): Promise<QuotationProductOption[]> => {
     const params = pickerParams(warehouseId, 1, limit)
     params.best_selling = 1
     const res = await $api('/products', { params })
@@ -196,7 +203,7 @@ export const useQuotationProducts = () => {
 
   /** Paginated product list for the picker; pass `search` to page through search results. */
   const listProducts = async (
-    warehouseId: number,
+    warehouseId: number | null,
     page = 1,
     options?: { search?: string, perPage?: number },
   ): Promise<ProductListPage> => {

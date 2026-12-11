@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { toast } from 'vue-sonner'
+import DistributorLogoField from '@/components/distributors/DistributorLogoField.vue'
 
 definePageMeta({ layout: 'default' })
 
@@ -19,6 +20,8 @@ const email = ref('')
 const address = ref('')
 const location = ref('')
 const description = ref('')
+const logo = ref<string | null>(null)
+const uploadingLogo = ref(false)
 const adminName = ref('')
 const adminMobileNumber = ref('')
 const password = ref('')
@@ -34,6 +37,7 @@ const fieldErrors = ref<Record<string, string>>({
   address: '',
   location: '',
   description: '',
+  logo: '',
   admin_name: '',
   admin_mobile_number: '',
   password: '',
@@ -58,6 +62,7 @@ const resetFieldErrors = () => {
     address: '',
     location: '',
     description: '',
+  logo: '',
     admin_name: '',
     admin_mobile_number: '',
     password: '',
@@ -105,6 +110,7 @@ const createDistributor = async () => {
         address: address.value.trim() || undefined,
         city: location.value.trim(),
         description: description.value.trim() || undefined,
+        logo: logo.value || undefined,
         admin_name: adminName.value.trim(),
         admin_mobile: adminMobilePayload,
         password: password.value,
@@ -125,6 +131,7 @@ const createDistributor = async () => {
         address: fe.address ?? '',
         location: fe.city ?? '',
         description: fe.description ?? '',
+        logo: fe.logo ?? '',
         admin_name: fe.admin_name ?? '',
         admin_mobile_number: fe.admin_mobile ?? '',
         password: fe.password ?? '',
@@ -206,6 +213,10 @@ const createDistributor = async () => {
           <Input v-model="description" :aria-invalid="Boolean(fieldErrors.description)" :class="fieldErrors.description ? 'border-destructive focus-visible:ring-destructive/30' : ''" @input="fieldErrors.description = ''" />
           <p v-if="fieldErrors.description" class="text-xs text-red-500">{{ fieldErrors.description }}</p>
         </div>
+
+        <div class="md:col-span-2">
+          <DistributorLogoField v-model="logo" v-model:uploading="uploadingLogo" :error="fieldErrors.logo" @update:model-value="fieldErrors.logo = ''" />
+        </div>
       </div>
 
       <Separator class="my-2" />
@@ -236,7 +247,7 @@ const createDistributor = async () => {
         <Button type="button" variant="outline" as-child>
           <NuxtLink to="/distributors">{{ t('common.cancel') }}</NuxtLink>
         </Button>
-        <Button type="button" class="bg-primary hover:bg-primary/90" :disabled="submitting" @click="createDistributor">
+        <Button type="button" class="bg-primary hover:bg-primary/90" :disabled="submitting || uploadingLogo" @click="createDistributor">
           <Loader2 v-if="submitting" class="size-4 animate-spin me-1" />
           {{ t('common.save') }}
         </Button>

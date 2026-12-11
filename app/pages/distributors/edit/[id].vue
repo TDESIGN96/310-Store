@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { toast } from 'vue-sonner'
+import DistributorLogoField from '@/components/distributors/DistributorLogoField.vue'
 
 definePageMeta({ layout: 'default' })
 
@@ -34,6 +35,8 @@ const email = ref('')
 const address = ref('')
 const location = ref('')
 const description = ref('')
+const logo = ref<string | null>(null)
+const uploadingLogo = ref(false)
 const status = ref('')
 const adminName = ref('')
 const adminMobileNumber = ref('')
@@ -53,6 +56,7 @@ const fieldErrors = ref<Record<string, string>>({
   location: '',
   status: '',
   description: '',
+  logo: '',
   admin_name: '',
   admin_mobile_number: '',
   password: '',
@@ -85,6 +89,7 @@ const resetFieldErrors = () => {
     location: '',
     status: '',
     description: '',
+  logo: '',
     admin_name: '',
     admin_mobile_number: '',
     password: '',
@@ -120,6 +125,7 @@ const loadDistributor = async () => {
     address.value = getString(data.address)
     location.value = getString(data.city || data.location)
     description.value = getString(data.description)
+    logo.value = getString(data.logo_url) || null
     status.value = normalizeStatus(data.status ?? data.is_active)
     adminName.value = getString(data.admin_name || admin?.name || user?.name)
     adminMobileNumber.value = getString(data.admin_mobile || admin?.mobile || admin?.phone || user?.mobile || user?.phone)
@@ -179,6 +185,8 @@ const updateDistributor = async () => {
         city: location.value.trim(),
         status: status.value.trim(),
         description: description.value.trim() || undefined,
+        // Always sent: null removes the logo.
+        logo: logo.value,
         admin_name: adminName.value.trim(),
         admin_mobile: adminMobilePayload,
         password: password.value,
@@ -200,6 +208,7 @@ const updateDistributor = async () => {
         location: fe.city ?? '',
         status: fe.status ?? '',
         description: fe.description ?? '',
+        logo: fe.logo ?? '',
         admin_name: fe.admin_name ?? '',
         admin_mobile_number: fe.admin_mobile ?? '',
         password: fe.password ?? '',
@@ -314,6 +323,10 @@ onMounted(async () => {
           <Input v-model="description" :aria-invalid="Boolean(fieldErrors.description)" :class="fieldErrors.description ? 'border-destructive focus-visible:ring-destructive/30' : ''" @input="fieldErrors.description = ''" />
           <p v-if="fieldErrors.description" class="text-xs text-red-500">{{ fieldErrors.description }}</p>
         </div>
+
+        <div class="md:col-span-2">
+          <DistributorLogoField v-model="logo" v-model:uploading="uploadingLogo" :error="fieldErrors.logo" @update:model-value="fieldErrors.logo = ''" />
+        </div>
       </div>
 
       <Separator class="my-2" />
@@ -343,7 +356,7 @@ onMounted(async () => {
         <Button type="button" variant="outline" as-child>
           <NuxtLink to="/distributors">{{ t('common.cancel') }}</NuxtLink>
         </Button>
-        <Button type="button" class="bg-primary hover:bg-primary/90" :disabled="submitting" @click="updateDistributor">
+        <Button type="button" class="bg-primary hover:bg-primary/90" :disabled="submitting || uploadingLogo" @click="updateDistributor">
           <Loader2 v-if="submitting" class="size-4 animate-spin me-1" />
           {{ t('common.save') }}
         </Button>
